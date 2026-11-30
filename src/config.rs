@@ -2,11 +2,19 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// 产品统一推荐：补齐/重提数据库密钥（含冷分片 hook）。
+/// 产品统一推荐：补齐/重提数据库密钥。
 /// 所有用户可见错误/警告应指向此命令，避免 `init --force` 与 `key extract` 分叉。
+/// Windows 上原生 Config.Cipher 扫描无需 sudo / hook；macOS/Linux 保留 sudo + hook 提示。
+#[cfg(target_os = "windows")]
+pub const RECOMMENDED_KEY_EXTRACT: &str = "wx key extract";
+#[cfg(not(target_os = "windows"))]
 pub const RECOMMENDED_KEY_EXTRACT: &str = "sudo wx key extract --hook-seconds 90";
 
 /// 带冷分片操作说明的完整提示（一行或多行均可嵌入）。
+#[cfg(target_os = "windows")]
+pub const RECOMMENDED_KEY_EXTRACT_HINT: &str =
+    "wx key extract（等待期间在微信中打开相关聊天以捕获冷分片密钥）";
+#[cfg(not(target_os = "windows"))]
 pub const RECOMMENDED_KEY_EXTRACT_HINT: &str =
     "sudo wx key extract --hook-seconds 90（等待期间在微信中打开相关聊天以捕获冷分片密钥）";
 
@@ -14,6 +22,7 @@ pub const RECOMMENDED_KEY_EXTRACT_HINT: &str =
 mod recommended_cmd_tests {
     use super::*;
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn recommended_key_extract_is_key_cmd_with_hook() {
         assert!(RECOMMENDED_KEY_EXTRACT.starts_with("sudo wx key extract"));
@@ -22,6 +31,15 @@ mod recommended_cmd_tests {
         assert!(RECOMMENDED_KEY_EXTRACT_HINT.contains(RECOMMENDED_KEY_EXTRACT)
             || RECOMMENDED_KEY_EXTRACT_HINT.starts_with("sudo wx key extract"));
         assert!(!RECOMMENDED_KEY_EXTRACT_HINT.contains("init --force"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn recommended_key_extract_is_plain_key_cmd_on_windows() {
+        assert_eq!(RECOMMENDED_KEY_EXTRACT, "wx key extract");
+        assert!(!RECOMMENDED_KEY_EXTRACT.contains("sudo"));
+        assert!(!RECOMMENDED_KEY_EXTRACT.contains("--hook-seconds"));
+        assert!(RECOMMENDED_KEY_EXTRACT_HINT.contains(RECOMMENDED_KEY_EXTRACT));
     }
 }
 

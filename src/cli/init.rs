@@ -7,6 +7,11 @@ use crate::config;
 use crate::scanner::{self, KeyEntry, ScanOptions};
 
 pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
+    #[cfg(windows)]
+    if hook_seconds.is_some() {
+        eprintln!("Windows 不支持 LLDB hook，--hook-seconds 在此平台无效。");
+    }
+
     // 查找 config.json
     let config_path = find_or_create_config_path();
 
@@ -88,6 +93,14 @@ pub fn cmd_init(force: bool, hook_seconds: Option<u64>) -> Result<()> {
     let entries = scanner::merge_key_entries(&scanned, &existing_entries);
 
     if entries.is_empty() {
+        #[cfg(windows)]
+        bail!(
+            "没有任何候选 key 能解密所选数据目录中的数据库，已保留现有配置和 key 文件。\n\
+             当前数据目录: {}",
+            db_dir.display()
+        );
+
+        #[cfg(not(windows))]
         bail!(
             "没有任何候选 key 能解密所选数据目录中的数据库，已保留现有配置和 key 文件。\n\
              当前数据目录: {}\n\

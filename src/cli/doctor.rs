@@ -3,6 +3,7 @@
 use anyhow::Result;
 use serde_json::json;
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::Command;
 
 use crate::config;
@@ -53,11 +54,9 @@ pub fn cmd_doctor(json: bool, fix: bool) -> Result<()> {
         if all_ok {
             println!("\n全部检查通过。");
         } else {
-            println!(
-                "\n存在未通过项。补密钥：{}\n\
-                 （本机 GUI Terminal + 等待时打开相关聊天；SIP 无需关闭）",
-                config::RECOMMENDED_KEY_EXTRACT
-            );
+            println!("\n存在未通过项。补密钥：{}", config::RECOMMENDED_KEY_EXTRACT);
+            #[cfg(not(target_os = "windows"))]
+            println!("（本机 GUI Terminal + 等待时打开相关聊天；SIP 无需关闭）");
         }
     }
     Ok(())
@@ -339,16 +338,54 @@ fn format_missing_preview(items: &[scanner::MissingDb], max: usize) -> String {
 }
 
 fn find_wechat_pid() -> Option<u32> {
-    let out = Command::new("pgrep").args(["-x", "WeChat"]).output().ok()?;
-    if !out.status.success() {
-        return None;
+    #[cfg(windows)]
+    {
+        // Windows: the process is Weixin.exe; enumerate via Toolhelp32 snapshot
+        // (same approach as scanner/windows.rs, which already works here).
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32,
+            TH32CS_SNAPPROCESS,
+        };
+        // SAFETY: standard Toolhelp32 snapshot enumeration.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()? };
+        let mut entry = PROCESSENTRY32 {
+            dwSize: std::mem::size_of::<PROCESSENTRY32>() as u32,
+            ..Default::default()
+        };
+        let result = unsafe {
+            if Process32First(snap, &mut entry).is_err() {
+                None
+            } else {
+                loop {
+                    let name = std::ffi::CStr::from_ptr(entry.szExeFile.as_ptr() as *const i8)
+                        .to_string_lossy();
+                    if name.eq_ignore_ascii_case("Weixin.exe") {
+                        break Some(entry.th32ProcessID);
+                    }
+                    if Process32Next(snap, &mut entry).is_err() {
+                        break None;
+                    }
+                }
+            }
+        };
+        // SAFETY: release snapshot handle.
+        unsafe { let _ = CloseHandle(snap); }
+        return result;
     }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .next()?
-        .trim()
-        .parse()
-        .ok()
+    #[cfg(not(windows))]
+    {
+        let out = Command::new("pgrep").args(["-x", "WeChat"]).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .next()?
+            .trim()
+            .parse()
+            .ok()
+    }
 }
 
 fn read_key_for(keys_path: &Path, rel: &str) -> Option<String> {

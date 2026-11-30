@@ -387,8 +387,9 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum KeyAction {
-    /// 扫描进程内存 / LLDB hook 提取密钥（建议 sudo）
+    /// 提取数据库密钥
     Extract {
+        /// macOS 的 LLDB hook 等待秒数（0=禁用）
         #[arg(long)]
         hook_seconds: Option<u64>,
     },
