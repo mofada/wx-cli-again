@@ -51,6 +51,8 @@ pub fn chat_type_of(username: &str, names: &Names) -> &'static str {
 pub struct Names {
     /// username -> display_name
     pub map: HashMap<String, String>,
+    /// 联系人原始昵称，不受本地备注影响。
+    pub contact_nicknames: HashMap<String, String>,
     /// md5(username) -> username（用于从 Msg_<md5> 表名反推联系人）
     pub md5_to_uname: HashMap<String, String>,
     /// 消息 DB 的相对路径列表（message/message_N.db）
@@ -248,6 +250,7 @@ async fn session_last_timestamp(db: &DbCache, username: &str) -> Option<i64> {
 pub async fn load_names(db: &DbCache) -> Result<Names> {
     let path = db.get("contact/contact.db").await?;
     let mut map = HashMap::new();
+    let mut contact_nicknames = HashMap::new();
     let mut verify_flags: HashMap<String, i64> = HashMap::new();
     if let Some(p) = path {
         let p2 = p.clone();
@@ -270,6 +273,9 @@ pub async fn load_names(db: &DbCache) -> Result<Names> {
         .await??;
 
         for (uname, nick, remark, vf) in rows {
+            if !nick.is_empty() {
+                contact_nicknames.insert(uname.clone(), nick.clone());
+            }
             let display = if !remark.is_empty() {
                 remark
             } else if !nick.is_empty() {
@@ -329,6 +335,7 @@ pub async fn load_names(db: &DbCache) -> Result<Names> {
 
     Ok(Names {
         map,
+        contact_nicknames,
         md5_to_uname,
         msg_db_keys: Vec::new(),
         biz_msg_db_keys: Vec::new(),
@@ -595,6 +602,7 @@ pub async fn q_history(
     let paged: Vec<Value> = all_msgs.into_iter().skip(offset).take(limit).collect();
     let mut paged = paged;
     paged.sort_by_key(|m| m["timestamp"].as_i64().unwrap_or(0));
+    attach_contact_nicknames(&mut paged, names);
     let windowed = offset > 0
         || since.is_some()
         || until.is_some()
@@ -624,6 +632,15 @@ pub async fn q_history(
         "messages": paged,
         "meta": meta,
     }))
+}
+
+fn attach_contact_nicknames(messages: &mut [Value], names: &Names) {
+    for message in messages {
+        if let Some(sender) = message["sender_username"].as_str() {
+            let nickname = names.contact_nicknames.get(sender).map(String::as_str);
+            message["sender_contact_nickname"] = json!(nickname);
+        }
+    }
 }
 
 /// history 跨分片早停：堆已满 `needed` 且下一分片 max_ts 严格小于堆内最旧消息。
@@ -3629,11 +3646,31 @@ mod history_empty_tests {
     fn empty_names() -> Names {
         Names {
             map: HashMap::new(),
+            contact_nicknames: HashMap::new(),
             md5_to_uname: HashMap::new(),
             msg_db_keys: Vec::new(),
             biz_msg_db_keys: Vec::new(),
             verify_flags: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn history_keeps_contact_nickname_separate_from_remarks() {
+        let mut names = empty_names();
+        names.map.insert("alice".into(), "备注".into());
+        names.contact_nicknames.insert("alice".into(), "昵称".into());
+        let mut messages = [
+            json!({"sender_username": "alice", "sender": "备注"}),
+            json!({"sender_username": "unknown"}),
+            json!({}),
+        ];
+
+        attach_contact_nicknames(&mut messages, &names);
+
+        assert_eq!(messages[0]["sender_contact_nickname"], "昵称");
+        assert_eq!(messages[0]["sender"], "备注");
+        assert_eq!(messages[1].get("sender_contact_nickname"), Some(&Value::Null));
+        assert!(messages[2].get("sender_contact_nickname").is_none());
     }
 
     #[tokio::test]
@@ -7602,6 +7639,7 @@ mod sns_tests {
                 ("wxid_hust".into(), "华科 文杰".into()),
                 ("wxid_unique".into(), "张三".into()),
             ]),
+            contact_nicknames: HashMap::new(),
             md5_to_uname: HashMap::new(),
             msg_db_keys: Vec::new(),
             biz_msg_db_keys: Vec::new(),

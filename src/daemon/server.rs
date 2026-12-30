@@ -613,6 +613,7 @@ async fn reload_config(
         eprintln!("[server] reload: 加载联系人失败: {}", e);
         Names {
             map: Default::default(),
+            contact_nicknames: Default::default(),
             md5_to_uname: Default::default(),
             msg_db_keys: Vec::new(),
             biz_msg_db_keys: Vec::new(),
